@@ -286,6 +286,8 @@ export const sw = {
 
   // Scans
   scans: {
+    publicHttpsCheck: (data: { project: string; url: string }) =>
+      api.post("/securewise/scans/public-https-check/", data),
     list: (params?: object) => api.get("/securewise/scans/", { params }),
     get: (id: string) => api.get(`/securewise/scans/${id}/`),
     create: (data: object) => api.post("/securewise/scans/", data),

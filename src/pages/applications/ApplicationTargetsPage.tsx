@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { sw } from "../../api/client";
+import PublicHttpsCheckPanel from "./PublicHttpsCheckPanel";
 import type {
   Organization,
   Project,
@@ -246,6 +247,8 @@ export default function ApplicationTargetsPage() {
       </div>
       {error && <div className="alert alert-error mb-3">{error}</div>}
       {notice && <div className="alert alert-success mb-3">{notice}</div>}
+
+      <PublicHttpsCheckPanel organizations={organizations} projects={projects} />
 
       <section className="glass-card mb-4" style={{ padding: "1.25rem" }}>
         <h2 className="text-sm font-semibold mb-3">
