@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { sw } from "../../api/client";
 import type {
@@ -120,7 +120,7 @@ export default function ScansPage() {
   const [actionId, setActionId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState("");
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true);
     setError("");
     Promise.all([
@@ -139,11 +139,11 @@ export default function ScansPage() {
       })
       .catch(() => setError("Failed to load scans."))
       .finally(() => setLoading(false));
-  };
+  }, [projectFilter]);
 
   useEffect(() => {
     load();
-  }, [projectFilter]);
+  }, [load]);
 
   const runAction = async (
     id: string,
