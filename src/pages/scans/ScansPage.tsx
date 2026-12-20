@@ -243,7 +243,11 @@ export default function ScansPage() {
                       </Link>
                     </td>
                     <td>
-                      <span className="badge badge-info">{scan.scan_type}</span>
+                      <span className="badge badge-info">
+                        {scan.scanner_metadata?.public_https_metadata === true
+                          ? "Public HTTPS metadata"
+                          : scan.scan_type}
+                      </span>
                     </td>
                     <td>
                       <ScanStatusBadge value={scan.status} />
