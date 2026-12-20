@@ -545,6 +545,37 @@ export default function ScanDetailPage() {
   if (error || !scan)
     return <ErrorState message={error || "Scan not found."} />;
 
+  if (scan.scanner_metadata?.public_https_metadata === true) {
+    const result = scan.scanner_metadata.public_https_result as
+      | { http_status?: number; tls_certificate_validated?: boolean; headers_present?: Record<string, boolean> }
+      | undefined;
+    return (
+      <div className="sw-page">
+        <Link to="/scans" className="btn-secondary">Back to scans</Link>
+        <h1 className="sw-page-title mt-4">Public HTTPS metadata</h1>
+        <p>{scan.target_url}</p>
+        <ScanStatusBadge value={scan.status} />
+        <p className="text-sm text-muted mt-3">
+          Limited public metadata only. No penetration tests, vulnerability findings,
+          authenticated requests or quality gate.
+        </p>
+        {scan.error_message && <p role="alert">{scan.error_message}</p>}
+        {result?.tls_certificate_validated && (
+          <section className="glass-card mt-4" style={{ padding: "1.25rem" }}>
+            <p>HTTPS certificate validated · HTTP {result.http_status}</p>
+            <ul className="text-sm">
+              {Object.entries(result.headers_present ?? {}).map(([name, present]) => (
+                <li key={name}>{name}: {present ? "Present" : "Not observed"}</li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted">Header presence does not establish security or vulnerability.</p>
+          </section>
+        )}
+        <Link to="/applications" className="btn-secondary mt-4">New public check</Link>
+      </div>
+    );
+  }
+
   const isActive = ACTIVE_STATUSES.includes(scan.status);
   const canRetry =
     scan.can_retry ??
