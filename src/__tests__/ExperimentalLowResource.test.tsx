@@ -263,7 +263,7 @@ describe("worker summary for experimental workers", () => {
       <WorkerStatusPanel status={experimental} unavailable={false} isAdmin />,
     );
     expect(
-      screen.getByText("Experimental — limited resources"),
+      screen.getByText("EXPERIMENTAL — LIMITED RESOURCES"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Below recommended CPU or memory \(experimental\)/),
@@ -271,13 +271,16 @@ describe("worker summary for experimental workers", () => {
   });
 
   it("does not report experimental when the encryption key or Docker prerequisite fails", () => {
-    for (const broken of [
-      status({ docker_ready: false }),
-      status({ readiness: { encryption_key_compatibility: "mismatch" } }),
-    ]) {
+    for (const [broken, expected] of [
+      [status({ docker_ready: false }), "configuration_required"],
+      [
+        status({ readiness: { encryption_key_compatibility: "mismatch" } }),
+        "degraded",
+      ],
+    ] as const) {
       expect(
         summarizeCapabilities(broken).find((item) => item.key === "api")?.state,
-      ).toBe("not_configured");
+      ).toBe(expected);
     }
   });
 });
