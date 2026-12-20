@@ -28,12 +28,12 @@ const states = (status?: SecureWiseWorkerStatus) =>
   );
 
 describe("summarizeCapabilities", () => {
-  it("marks only code scanning ready for the lightweight worker", () => {
+  it("distinguishes missing optional capabilities from worker health", () => {
     expect(states(lightweight)).toEqual({
       code: "ready",
-      website: "not_configured",
-      api: "not_configured",
-      browser: "not_configured",
+      website: "configuration_required",
+      api: "configuration_required",
+      browser: "configuration_required",
     });
   });
 
@@ -46,6 +46,7 @@ describe("summarizeCapabilities", () => {
         "dast",
         "url_egress_restricted",
       ],
+      website_readiness: { ready: true, worker_ready: true, blockers: [] },
       autopentest_readiness: {
         ...lightweight.autopentest_readiness,
         worker_supports_authenticated_api: true,
@@ -61,15 +62,37 @@ describe("summarizeCapabilities", () => {
         encryption_key_compatibility: "mismatch",
       },
     } as SecureWiseWorkerStatus;
-    expect(states(mismatch).api).toBe("not_configured");
-    expect(states(mismatch).browser).toBe("not_configured");
+    expect(states(mismatch).api).toBe("degraded");
+    expect(states(mismatch).browser).toBe("degraded");
   });
 
-  it("reports nothing ready without worker data or heartbeat", () => {
-    expect(Object.values(states(undefined))).not.toContain("ready");
-    expect(states({ ...lightweight, worker_available: false }).code).toBe(
-      "not_configured",
+  it("reports unavailable and offline separately", () => {
+    expect(Object.values(states(undefined))).toEqual(
+      Array(4).fill("unavailable"),
     );
+    expect(
+      Object.values(states({ ...lightweight, worker_available: false })),
+    ).toEqual(Array(4).fill("worker_offline"));
+  });
+
+  it("requires ownership and explicit authorization for public website assessments", () => {
+    const status = {
+      ...lightweight,
+      capabilities: ["dast", "url_egress_restricted"],
+      website_readiness: {
+        ready: false,
+        worker_ready: true,
+        blockers: [
+          { code: "no_verified_target", message: "Verify a website target." },
+          { code: "no_active_authorization", message: "Approve testing." },
+        ],
+      },
+    } as SecureWiseWorkerStatus;
+    expect(states(status).website).toBe("authorization_required");
+    expect(
+      summarizeCapabilities(status).find((item) => item.key === "website")
+        ?.reason,
+    ).toMatch(/Verify ownership/);
   });
 });
 
@@ -99,5 +122,18 @@ describe("WorkerStatusPanel", () => {
     );
     expect(screen.getByText(/· online/)).toBeInTheDocument();
     expect(screen.queryByText(/offline/i)).toBeNull();
+    expect(screen.getAllByText("CONFIGURATION REQUIRED")).toHaveLength(3);
+  });
+
+  it("explains offline readiness with an explicit worker-offline state", () => {
+    render(
+      <WorkerStatusPanel
+        status={{ ...lightweight, worker_available: false }}
+        unavailable={false}
+        isAdmin={false}
+      />,
+    );
+    expect(screen.getAllByText("WORKER OFFLINE")).toHaveLength(4);
+    expect(screen.getAllByText(/No fresh worker heartbeat/)).toHaveLength(4);
   });
 });
