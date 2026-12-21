@@ -16,6 +16,9 @@ type PublicCheck = {
   };
 };
 
+const POLL_INTERVAL_MS = 60_000;
+const MAX_POLL_ATTEMPTS = 15;
+
 const pending = (status: string) =>
   ["queued", "worker_claimed", "running"].includes(status);
 
@@ -41,23 +44,28 @@ export default function PublicHttpsCheckPanel({
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     async function poll() {
+      if (cancelled) return;
+      if (document.hidden) {
+        timer = setTimeout(poll, POLL_INTERVAL_MS);
+        return;
+      }
       try {
         const response = await sw.scans.get(id!);
         if (cancelled) return;
         setCheck(response.data);
-        if (pending(response.data.status) && ++attempts < 60) {
-          timer = setTimeout(poll, 5000);
+        if (pending(response.data.status) && ++attempts < MAX_POLL_ATTEMPTS) {
+          timer = setTimeout(poll, POLL_INTERVAL_MS);
         } else if (pending(response.data.status)) {
           setPollingStopped(true);
         }
       } catch {
         if (!cancelled) {
           setPollingStopped(true);
-          setError("Could not refresh the check. You can try refreshing again.");
+          setError("Could not refresh the check. You can try refreshing again after the rate-limit cooldown.");
         }
       }
     }
-    timer = setTimeout(poll, 3000);
+    timer = setTimeout(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -146,7 +154,7 @@ export default function PublicHttpsCheckPanel({
             <button className="btn-secondary mt-2" onClick={() => {
               setError("");
               setPollingStopped(false);
-            }}>Refresh status</button>
+            }}>Resume status updates</button>
           )}
           {result?.tls_certificate_validated && (
             <div className="mt-2">
