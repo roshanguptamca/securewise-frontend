@@ -58,6 +58,84 @@ const api = axios.create({
 let cachedCsrfToken = "";
 let loginRedirectStarted = false;
 
+// A 429 is a server instruction to stop, not a transient request failure to
+// retry. Share the deadline across SecureWise endpoints and browser tabs.
+// Only store a timestamp (no user identifiers, credentials or response data).
+const RATE_LIMIT_STORAGE_KEY = `securewise:rate-limit-until:${BASE_URL}`;
+let rateLimitUntil = 0;
+
+function storedRateLimitUntil(): number {
+  try {
+    const value = Number(window.localStorage.getItem(RATE_LIMIT_STORAGE_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function isSecureWiseRequest(url?: string): boolean {
+  return typeof url === "string" && url.startsWith("/securewise/");
+}
+
+function retryDeadline(header: unknown, body: unknown): number {
+  const now = Date.now();
+  const candidates: number[] = [];
+  if (typeof header === "string" || typeof header === "number") {
+    const value = String(header).trim();
+    if (/^\d+$/.test(value)) {
+      candidates.push(now + Number(value) * 1000);
+    } else {
+      candidates.push(Date.parse(value));
+    }
+  }
+  // Django REST Framework includes this text even if CORS does not expose
+  // Retry-After to the frontend.
+  const detail =
+    typeof body === "object" && body !== null && "detail" in body
+      ? body.detail
+      : body;
+  if (typeof detail === "string") {
+    const match = detail.match(/Expected available in (\d+) seconds?\b/i);
+    if (match) candidates.push(now + Number(match[1]) * 1000);
+  }
+  const valid = candidates.filter(
+    (candidate) => Number.isSafeInteger(candidate) && candidate >= now,
+  );
+  return valid.length ? Math.max(...valid) : now + 60_000;
+}
+
+class SecureWiseCooldownError extends Error {
+  readonly response: { status: number; data: { detail: string } };
+
+  constructor(until: number) {
+    const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+    const message = `SecureWise requests paused by the API rate limit. Retry in approximately ${seconds} seconds.`;
+    super(message);
+    this.name = "SecureWiseCooldownError";
+    this.response = { status: 429, data: { detail: message } };
+  }
+}
+
+function rememberRateLimit(header: unknown, body: unknown): void {
+  rateLimitUntil = Math.max(
+    rateLimitUntil,
+    storedRateLimitUntil(),
+    retryDeadline(header, body),
+  );
+  try {
+    window.localStorage.setItem(RATE_LIMIT_STORAGE_KEY, String(rateLimitUntil));
+  } catch {
+    // Module-level protection still works when storage is disabled.
+  }
+}
+
+function checkRateLimit(url?: string): void {
+  if (!isSecureWiseRequest(url)) return;
+  const until = Math.max(rateLimitUntil, storedRateLimitUntil());
+  if (until > Date.now()) throw new SecureWiseCooldownError(until);
+}
+
+
 function readCsrfCookie(): string {
   return (
     document.cookie
@@ -71,6 +149,12 @@ function readCsrfCookie(): string {
 export function __resetCsrfCacheForTests(): void {
   cachedCsrfToken = "";
   loginRedirectStarted = false;
+  rateLimitUntil = 0;
+  try {
+    window.localStorage.removeItem(RATE_LIMIT_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable in the test environment.
+  }
 }
 
 async function fetchCsrfToken(): Promise<string> {
@@ -86,11 +170,13 @@ async function fetchCsrfToken(): Promise<string> {
 const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
 
 api.interceptors.request.use(async (cfg) => {
+  checkRateLimit(cfg.url);
   const method = (cfg.method || "get").toLowerCase();
   if (MUTATING_METHODS.has(method)) {
     const csrf =
       cachedCsrfToken || readCsrfCookie() || (await fetchCsrfToken());
     if (csrf) cfg.headers["X-CSRFToken"] = csrf;
+    checkRateLimit(cfg.url);
   }
   return cfg;
 });
@@ -101,6 +187,11 @@ api.interceptors.response.use(
     const config = err.config as
       (InternalAxiosRequestConfig & { _csrfRetry?: boolean }) | undefined;
     const status = err.response?.status;
+    if (err instanceof SecureWiseCooldownError) return Promise.reject(err);
+    if (status === 429 && isSecureWiseRequest(config?.url)) {
+      rememberRateLimit(err.response?.headers?.["retry-after"], err.response?.data);
+      return Promise.reject(err);
+    }
     const method = (config?.method || "").toLowerCase();
 
     // A 403 on a mutating request is very likely a missing/stale CSRF token
