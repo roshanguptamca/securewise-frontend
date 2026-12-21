@@ -308,3 +308,88 @@ describe("Response interceptor — CSRF retry on 403", () => {
     getSpy.mockRestore();
   });
 });
+
+describe("SecureWise HTTP 429 cooldown", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
+    (await import("../api/client")).__resetCsrfCacheForTests();
+  });
+
+  afterEach(async () => {
+    (await import("../api/client")).__resetCsrfCacheForTests();
+    vi.useRealTimers();
+  });
+
+  const otherRequest = {
+    method: "get",
+    url: "/securewise/projects/",
+    headers: {},
+  };
+
+  it("honors the longer server deadline across endpoints and never retries a 429", async () => {
+    const { default: api } = await import("../api/client");
+    const error = {
+      config: { method: "get", url: "/securewise/scans/" },
+      response: {
+        status: 429,
+        headers: { "retry-after": "5" },
+        data: { detail: "Request was throttled. Expected available in 120 seconds." },
+      },
+    };
+    vi.mocked(api.request).mockClear();
+    await expect(captors.responseErrorCb!(error)).rejects.toBe(error);
+    expect(api.request).not.toHaveBeenCalled();
+    await expect(captors.requestCb!(otherRequest)).rejects.toMatchObject({
+      response: { status: 429 },
+    });
+    vi.advanceTimersByTime(119_000);
+    await expect(captors.requestCb!(otherRequest)).rejects.toMatchObject({
+      response: { status: 429 },
+    });
+    vi.advanceTimersByTime(1_000);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+  });
+
+  it("persists the deadline for other tabs and does not extend it on locally blocked requests", async () => {
+    const error = {
+      config: { method: "get", url: "/securewise/scans/progress/" },
+      response: {
+        status: 429,
+        headers: { "retry-after": "60" },
+      },
+    };
+    await expect(captors.responseErrorCb!(error)).rejects.toBe(error);
+    const key = Array.from({ length: window.localStorage.length }, (_, i) =>
+      window.localStorage.key(i),
+    ).find((value) => value?.startsWith("securewise:rate-limit-until:"));
+    expect(key).toBeTruthy();
+    const deadline = window.localStorage.getItem(key!);
+    vi.advanceTimersByTime(30_000);
+    const blocked = await Promise.resolve(captors.requestCb!(otherRequest)).catch(
+      (e: unknown) => e,
+    );
+    await expect(captors.responseErrorCb!(blocked)).rejects.toBe(blocked);
+    expect(window.localStorage.getItem(key!)).toBe(deadline);
+    vi.advanceTimersByTime(30_000);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+  });
+
+  it("supports HTTP-date Retry-After and leaves the authentication flow unchanged", async () => {
+    const error = {
+      config: { method: "get", url: "/securewise/organizations/" },
+      response: {
+        status: 429,
+        headers: { "retry-after": new Date(Date.now() + 30_000).toUTCString() },
+      },
+    };
+    await expect(captors.responseErrorCb!(error)).rejects.toBe(error);
+    await expect(captors.requestCb!(otherRequest)).rejects.toMatchObject({
+      response: { status: 429 },
+    });
+    const auth = { method: "get", url: "/accounts/me/", headers: {} };
+    await expect(captors.requestCb!(auth)).resolves.toEqual(auth);
+    vi.advanceTimersByTime(30_000);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+  });
+});

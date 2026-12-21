@@ -25,7 +25,7 @@ import type {
   ScanProgress,
 } from "../../types";
 
-const POLL_INTERVAL = 3000;
+const POLL_INTERVAL = 60_000;
 const ACTIVE_STATUSES = [
   "pending",
   "queued",
@@ -381,6 +381,7 @@ export default function ScanDetailPage() {
   const [error, setError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState("");
+  const [pollMessage, setPollMessage] = useState("");
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -392,8 +393,9 @@ export default function ScanDetailPage() {
       ]);
       setScan(scanResponse.data);
       setFindings(scanFindings);
-    } catch {
-      setError("Failed to load scan.");
+    } catch (requestError) {
+      const message = parseApiError(requestError);
+      setError(message === "Request failed." ? "Failed to load scan." : message);
     } finally {
       setLoading(false);
     }
@@ -421,14 +423,42 @@ export default function ScanDetailPage() {
     loadProgress();
   }, [load, loadProgress]);
 
+  const scanStatus = scan?.status;
   useEffect(() => {
-    if (!scan || !ACTIVE_STATUSES.includes(scan.status)) return;
-    const timer = window.setInterval(() => {
-      load();
-      loadProgress();
-    }, POLL_INTERVAL);
-    return () => window.clearInterval(timer);
-  }, [load, loadProgress, scan]);
+    if (!id || !scanStatus || !ACTIVE_STATUSES.includes(scanStatus)) return;
+    let active = true;
+    let inFlight = false;
+    const refreshProgress = async () => {
+      if (!active || inFlight || document.hidden) return;
+      inFlight = true;
+      try {
+        const response = await sw.scans.progress(id);
+        if (!active) return;
+        const next: ScanProgress = response.data;
+        setProgress(next);
+        setPollMessage("");
+        if (!ACTIVE_STATUSES.includes(next.status)) {
+          // Fetch final detail and findings once when progress becomes terminal.
+          await Promise.all([load(), loadProgress()]);
+        } else {
+          setScan((current) =>
+            current?.id === id
+              ? { ...current, status: next.status, progress: next.progress }
+              : current,
+          );
+        }
+      } catch (requestError) {
+        if (active) setPollMessage(parseApiError(requestError));
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => void refreshProgress(), POLL_INTERVAL);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [id, load, loadProgress, scanStatus]);
 
   const runScanAction = async (
     action: () => Promise<unknown>,
@@ -559,6 +589,7 @@ export default function ScanDetailPage() {
           Limited public metadata only. No penetration tests, vulnerability findings,
           authenticated requests or quality gate.
         </p>
+        {pollMessage && <p role="alert">{pollMessage}</p>}
         {scan.error_message && <p role="alert">{scan.error_message}</p>}
         {result?.tls_certificate_validated && (
           <section className="glass-card mt-4" style={{ padding: "1.25rem" }}>
@@ -685,6 +716,9 @@ export default function ScanDetailPage() {
         {"<- Back"}
       </button>
 
+      {pollMessage && (
+        <div className="alert alert-warning mb-4" role="alert">{pollMessage}</div>
+      )}
       {actionMessage && (
         <div className="alert alert-info mb-4" role="status">
           <span>ℹ️</span>
