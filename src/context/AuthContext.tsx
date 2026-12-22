@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import api from "../api/client";
+import api, { resumePendingAssessmentRetries } from "../api/client";
 import { setAssessmentUser } from "../api/assessmentRetry";
 
 interface User {
@@ -32,6 +32,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((r) => {
         setAssessmentUser(r.data.id);
         setUser(r.data);
+        resumePendingAssessmentRetries();
       })
       .catch(() => {
         setAssessmentUser(null);

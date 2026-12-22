@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import {
   hasAssessmentRetries,
+  hasAssessmentRetryProblem,
+  hasNonRecoverableAssessmentRetries,
   SHUTDOWN_MESSAGE,
   subscribeToAssessmentRetries,
 } from "../api/assessmentRetry";
@@ -11,9 +13,25 @@ export default function AssessmentShutdownNotice() {
     hasAssessmentRetries,
     () => false,
   );
-  return retrying ? (
+  const cannotRestore = useSyncExternalStore(
+    subscribeToAssessmentRetries,
+    hasNonRecoverableAssessmentRetries,
+    () => false,
+  );
+  const problem = useSyncExternalStore(
+    subscribeToAssessmentRetries,
+    hasAssessmentRetryProblem,
+    () => false,
+  );
+  if (!retrying && !problem) return null;
+  return (
     <div className="alert" role="status">
-      {SHUTDOWN_MESSAGE}
+      {retrying && SHUTDOWN_MESSAGE}
+      {retrying &&
+        cannotRestore &&
+        " Keep this page open; this submission cannot be restored after a reload."}
+      {problem &&
+        " A saved assessment action could not be retried or stored. Open the assessment to check its status."}
     </div>
-  ) : null;
+  );
 }

@@ -1,12 +1,23 @@
 import axios from "axios";
-import type { AxiosError, InternalAxiosRequestConfig } from "axios";
+import type {
+  AxiosError,
+  AxiosRequestConfig,
+  InternalAxiosRequestConfig,
+} from "axios";
 import {
   getAssessmentUser,
   isAssessmentSubmission,
   isShutdownResponse,
+  reportAssessmentRetryProblem,
   retryAfterShutdown,
   setAssessmentUser,
 } from "./assessmentRetry";
+import {
+  failPendingAssessmentAction,
+  forgetPendingAssessmentAction,
+  readPendingAssessmentActions,
+  rememberPendingAssessmentAction,
+} from "./pendingAssessmentActions";
 
 function ensureNonProductionDevelopmentUrl(
   value: string,
@@ -174,6 +185,69 @@ async function fetchCsrfToken(): Promise<string> {
 }
 
 const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
+const activeAssessmentRetries = new Set<string>();
+
+function retryAssessmentRequest(
+  config: AxiosRequestConfig,
+  key: string,
+  recoverable: boolean,
+) {
+  activeAssessmentRetries.add(key);
+  return retryAfterShutdown(
+    () => api.request(config),
+    config.signal,
+    recoverable,
+  )
+    .then((response) => {
+      if (recoverable) {
+        try {
+          forgetPendingAssessmentAction(key);
+        } catch {
+          reportAssessmentRetryProblem();
+        }
+      }
+      return response;
+    })
+    .catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        if (recoverable) {
+          try {
+            failPendingAssessmentAction(key);
+          } catch {
+            reportAssessmentRetryProblem();
+          }
+        }
+        reportAssessmentRetryProblem();
+      }
+      throw error;
+    })
+    .finally(() => activeAssessmentRetries.delete(key));
+}
+
+export function resumePendingAssessmentRetries() {
+  const user = getAssessmentUser();
+  if (!user) return;
+  try {
+    for (const action of readPendingAssessmentActions()) {
+      if (!action.key.startsWith(`u${user}.`)) continue;
+      if (action.state === "failed") {
+        reportAssessmentRetryProblem();
+      } else if (!activeAssessmentRetries.has(action.key)) {
+        const config = {
+          method: "post",
+          url: action.url,
+          headers: { "Idempotency-Key": action.key },
+          _shutdownRetry: true,
+        };
+        void retryAssessmentRequest(config, action.key, true).catch(
+          () => undefined,
+        );
+      }
+    }
+  } catch {
+    reportAssessmentRetryProblem();
+  }
+}
 
 api.interceptors.request.use(async (cfg) => {
   checkRateLimit(cfg.url);
@@ -217,7 +291,18 @@ api.interceptors.response.use(
       isShutdownResponse(status, err.response?.data)
     ) {
       config._shutdownRetry = true;
-      return retryAfterShutdown(() => api.request(config), config.signal);
+      const key = String(config.headers["Idempotency-Key"]);
+      let recoverable = false;
+      try {
+        recoverable = rememberPendingAssessmentAction(
+          config.url,
+          key,
+          config.data,
+        );
+      } catch {
+        reportAssessmentRetryProblem();
+      }
+      return retryAssessmentRequest(config, key, recoverable);
     }
     if (status === 429 && isSecureWiseRequest(config?.url)) {
       rememberRateLimit(

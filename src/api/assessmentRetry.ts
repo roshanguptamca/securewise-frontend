@@ -4,6 +4,8 @@ export const SHUTDOWN_MESSAGE =
   "Worker is shutting down. Your assessment will be retried automatically.";
 
 let pendingRetries = 0;
+let nonRecoverableRetries = 0;
+let retryProblem = false;
 let assessmentUser: string | null = null;
 const listeners = new Set<() => void>();
 const retryControllers = new Set<AbortController>();
@@ -16,6 +18,8 @@ export function setAssessmentUser(id: number | null) {
   if (next !== assessmentUser) {
     for (const controller of retryControllers) controller.abort();
     assessmentUser = next;
+    retryProblem = false;
+    notifyListeners();
   }
 }
 
@@ -34,6 +38,19 @@ export function subscribeToAssessmentRetries(listener: () => void) {
 
 export function hasAssessmentRetries() {
   return pendingRetries > 0;
+}
+
+export function hasNonRecoverableAssessmentRetries() {
+  return nonRecoverableRetries > 0;
+}
+
+export function hasAssessmentRetryProblem() {
+  return retryProblem;
+}
+
+export function reportAssessmentRetryProblem() {
+  retryProblem = true;
+  notifyListeners();
 }
 
 export function isAssessmentSubmission(method?: string, url?: string) {
@@ -79,6 +96,7 @@ function wait(seconds: number, signal?: GenericAbortSignal) {
 export async function retryAfterShutdown<T>(
   attempt: () => Promise<T>,
   signal?: GenericAbortSignal,
+  reloadRecoverable = false,
 ): Promise<T> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -86,6 +104,7 @@ export async function retryAfterShutdown<T>(
   signal?.addEventListener?.("abort", cancel);
   retryControllers.add(controller);
   pendingRetries += 1;
+  if (!reloadRecoverable) nonRecoverableRetries += 1;
   notifyListeners();
   try {
     while (true) {
@@ -103,6 +122,7 @@ export async function retryAfterShutdown<T>(
     signal?.removeEventListener?.("abort", cancel);
     retryControllers.delete(controller);
     pendingRetries -= 1;
+    if (!reloadRecoverable) nonRecoverableRetries -= 1;
     notifyListeners();
   }
 }
