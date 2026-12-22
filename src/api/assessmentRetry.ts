@@ -9,7 +9,10 @@ const listeners = new Set<() => void>();
 const retryControllers = new Set<AbortController>();
 
 export function setAssessmentUser(id: number | null) {
-  const next = id === null ? null : String(id);
+  const next =
+    typeof id === "number" && Number.isSafeInteger(id) && id > 0
+      ? String(id)
+      : null;
   if (next !== assessmentUser) {
     for (const controller of retryControllers) controller.abort();
     assessmentUser = next;
