@@ -19,13 +19,15 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export default function ApplicationTargetsPage() {
+  const requestedProjectId =
+    new URLSearchParams(window.location.search).get("project") ?? "";
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [targets, setTargets] = useState<SecureWiseApplicationTarget[]>([]);
   const [authorizations, setAuthorizations] = useState<
     SecureWiseTestingAuthorization[]
   >([]);
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(requestedProjectId);
   const [url, setUrl] = useState("");
   const [verificationMethod, setVerificationMethod] = useState<
     "dns_txt" | "https_well_known"
@@ -248,7 +250,10 @@ export default function ApplicationTargetsPage() {
       {error && <div className="alert alert-error mb-3">{error}</div>}
       {notice && <div className="alert alert-success mb-3">{notice}</div>}
 
-      <PublicHttpsCheckPanel organizations={organizations} projects={projects} />
+      <PublicHttpsCheckPanel
+        organizations={organizations}
+        projects={projects}
+      />
 
       <section className="glass-card mb-4" style={{ padding: "1.25rem" }}>
         <h2 className="text-sm font-semibold mb-3">
