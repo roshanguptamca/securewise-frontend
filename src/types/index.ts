@@ -379,6 +379,7 @@ export interface AutoPentestReadiness {
 
 export interface SecureWiseWorkerStatus {
   worker_available: boolean;
+  active_worker_count?: number;
   docker_ready: boolean;
   capabilities: string[];
   worker_profile: string;
@@ -392,6 +393,8 @@ export interface SecureWiseWorkerStatus {
   queue: {
     queued_scans: number;
     queued_pentests: number;
+    global_busy?: boolean;
+    global_concurrency_limit?: number;
     stale_jobs: number;
     failed_scans: number;
     failed_pentests: number;

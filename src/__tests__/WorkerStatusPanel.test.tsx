@@ -125,6 +125,43 @@ describe("WorkerStatusPanel", () => {
     expect(screen.getAllByText("CONFIGURATION REQUIRED")).toHaveLength(3);
   });
 
+  it("provides project-scoped links to each configuration section", () => {
+    render(
+      <WorkerStatusPanel
+        status={lightweight}
+        unavailable={false}
+        isAdmin={false}
+        organizationId="org-1"
+        projectId="project-1"
+      />,
+    );
+
+    expect(
+      screen.getByRole("link", { name: "Configure repository" }),
+    ).toHaveAttribute(
+      "href",
+      "/repositories?organization=org-1&project=project-1&configure=repository",
+    );
+    expect(
+      screen.getByRole("link", { name: "Configure website" }),
+    ).toHaveAttribute(
+      "href",
+      "/applications?organization=org-1&project=project-1",
+    );
+    expect(
+      screen.getByRole("link", { name: "Configure API testing" }),
+    ).toHaveAttribute(
+      "href",
+      "/autopentest?organization=org-1&project=project-1&configure=api#assessment-wizard",
+    );
+    expect(
+      screen.getByRole("link", { name: "Configure browser testing" }),
+    ).toHaveAttribute(
+      "href",
+      "/autopentest?organization=org-1&project=project-1&configure=browser#assessment-wizard",
+    );
+  });
+
   it("explains offline readiness with an explicit worker-offline state", () => {
     render(
       <WorkerStatusPanel

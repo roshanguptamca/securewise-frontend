@@ -16,6 +16,7 @@ import {
 import { Modal } from "../../components/ui/Modal";
 
 export default function RepositoriesPage() {
+  const searchParams = new URLSearchParams(window.location.search);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -25,7 +26,9 @@ export default function RepositoriesPage() {
   >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [showAdd, setShowAdd] = useState(false);
+  const [showAdd, setShowAdd] = useState(
+    searchParams.get("configure") === "repository",
+  );
   const [testing, setTesting] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
     Record<string, { ok: boolean; msg: string }>
@@ -260,6 +263,8 @@ export default function RepositoriesPage() {
           orgs={orgs}
           projects={projects}
           integrations={integrations}
+          initialOrganizationId={searchParams.get("organization") ?? ""}
+          initialProjectId={searchParams.get("project") ?? ""}
           onClose={() => setShowAdd(false)}
           onCreated={() => {
             setShowAdd(false);
@@ -476,18 +481,30 @@ function AddRepositoryModal({
   orgs,
   projects,
   integrations,
+  initialOrganizationId,
+  initialProjectId,
   onClose,
   onCreated,
 }: {
   orgs: Organization[];
   projects: Project[];
   integrations: GitIntegration[];
+  initialOrganizationId: string;
+  initialProjectId: string;
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [form, setForm] = useState({
-    organization: orgs[0]?.id ?? "",
-    project: "",
+  const initialProject = projects.find(
+    (project) => project.id === initialProjectId,
+  );
+  const initialOrganization = orgs.find(
+    (organization) =>
+      organization.id ===
+      (initialProject?.organization ?? initialOrganizationId),
+  );
+  const [form, setForm] = useState(() => ({
+    organization: initialOrganization?.id ?? orgs[0]?.id ?? "",
+    project: initialProject?.id ?? "",
     name: "",
     repository_url: "",
     local_path: "",
@@ -495,7 +512,7 @@ function AddRepositoryModal({
     integration: "",
     default_branch: "main",
     visibility: "public",
-  });
+  }));
   const [validating, setValidating] = useState(false);
   const [validateResult, setValidateResult] = useState<{
     accessible: boolean;
