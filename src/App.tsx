@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import Layout from "./components/Layout";
+import AssessmentShutdownNotice from "./components/AssessmentShutdownNotice";
 import Dashboard from "./pages/Dashboard";
 import OrganizationsPage from "./pages/organizations/OrganizationsPage";
 import ProjectsPage from "./pages/projects/ProjectsPage";
@@ -23,6 +24,7 @@ export default function App() {
     <BrowserRouter>
       <AnalyticsTracker />
       <AuthProvider>
+        <AssessmentShutdownNotice />
         <Routes>
           <Route path="/" element={<Layout />}>
             <Route index element={<Navigate to="/dashboard" replace />} />

@@ -1,5 +1,12 @@
 import axios from "axios";
 import type { AxiosError, InternalAxiosRequestConfig } from "axios";
+import {
+  getAssessmentUser,
+  isAssessmentSubmission,
+  isShutdownResponse,
+  retryAfterShutdown,
+  setAssessmentUser,
+} from "./assessmentRetry";
 
 function ensureNonProductionDevelopmentUrl(
   value: string,
@@ -135,7 +142,6 @@ function checkRateLimit(url?: string): void {
   if (until > Date.now()) throw new SecureWiseCooldownError(until);
 }
 
-
 function readCsrfCookie(): string {
   return (
     document.cookie
@@ -172,6 +178,14 @@ const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
 api.interceptors.request.use(async (cfg) => {
   checkRateLimit(cfg.url);
   const method = (cfg.method || "get").toLowerCase();
+  if (
+    isAssessmentSubmission(method, cfg.url) &&
+    !cfg.headers["Idempotency-Key"]
+  ) {
+    const user = getAssessmentUser();
+    cfg.headers["Idempotency-Key"] =
+      `${user ? `u${user}.` : ""}${crypto.randomUUID()}`;
+  }
   if (MUTATING_METHODS.has(method)) {
     const csrf =
       cachedCsrfToken || readCsrfCookie() || (await fetchCsrfToken());
@@ -185,11 +199,31 @@ api.interceptors.response.use(
   (res) => res,
   async (err: AxiosError) => {
     const config = err.config as
-      (InternalAxiosRequestConfig & { _csrfRetry?: boolean }) | undefined;
+      | (InternalAxiosRequestConfig & {
+          _csrfRetry?: boolean;
+          _shutdownRetry?: boolean;
+        })
+      | undefined;
     const status = err.response?.status;
     if (err instanceof SecureWiseCooldownError) return Promise.reject(err);
+    if (
+      config &&
+      !config._shutdownRetry &&
+      isAssessmentSubmission(config.method, config.url) &&
+      !!getAssessmentUser() &&
+      String(config.headers["Idempotency-Key"]).startsWith(
+        `u${getAssessmentUser()}.`,
+      ) &&
+      isShutdownResponse(status, err.response?.data)
+    ) {
+      config._shutdownRetry = true;
+      return retryAfterShutdown(() => api.request(config), config.signal);
+    }
     if (status === 429 && isSecureWiseRequest(config?.url)) {
-      rememberRateLimit(err.response?.headers?.["retry-after"], err.response?.data);
+      rememberRateLimit(
+        err.response?.headers?.["retry-after"],
+        err.response?.data,
+      );
       return Promise.reject(err);
     }
     const method = (config?.method || "").toLowerCase();
@@ -226,6 +260,7 @@ api.interceptors.response.use(
       status === 401 ||
       (status === 403 && (isAuthenticationCheck || authenticationRequired))
     ) {
+      setAssessmentUser(null);
       // A logout call failing (even after the CSRF retry above) must never bounce the
       // user to the login screen — AuthContext's own logout() catch/finally handles
       // clearing local state and redirecting to the GuideWisey homepage instead.
