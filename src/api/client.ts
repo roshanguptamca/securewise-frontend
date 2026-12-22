@@ -515,8 +515,12 @@ export const sw = {
     list: (params?: object) =>
       api.get("/securewise/autopentest/sessions/", { params }),
     get: (id: string) => api.get(`/securewise/autopentest/sessions/${id}/`),
-    create: (data: object) =>
-      api.post("/securewise/autopentest/sessions/", data),
+    create: (data: object, key?: string) =>
+      api.post(
+        "/securewise/autopentest/sessions/",
+        data,
+        key ? { headers: { "Idempotency-Key": key } } : undefined,
+      ),
     cancel: (id: string) =>
       api.post(`/securewise/autopentest/sessions/${id}/cancel/`),
     retry: (id: string) =>

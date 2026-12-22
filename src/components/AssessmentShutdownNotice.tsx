@@ -29,7 +29,7 @@ export default function AssessmentShutdownNotice() {
       {retrying && SHUTDOWN_MESSAGE}
       {retrying &&
         cannotRestore &&
-        " Keep this page open; this submission cannot be restored after a reload."}
+        " Keep this page open for automatic retry. After a reload, re-enter credentials if prompted; other submissions may need to be started again."}
       {problem &&
         " A saved assessment action could not be retried or stored. Open the assessment to check its status."}
     </div>
