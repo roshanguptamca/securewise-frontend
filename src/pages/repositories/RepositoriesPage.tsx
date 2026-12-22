@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { sw } from "../../api/client";
 import type {
   Repository,
@@ -17,7 +16,7 @@ import {
 import { Modal } from "../../components/ui/Modal";
 
 export default function RepositoriesPage() {
-  const [searchParams] = useSearchParams();
+  const searchParams = new URLSearchParams(window.location.search);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
