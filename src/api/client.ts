@@ -1,5 +1,23 @@
 import axios from "axios";
-import type { AxiosError, InternalAxiosRequestConfig } from "axios";
+import type {
+  AxiosError,
+  AxiosRequestConfig,
+  InternalAxiosRequestConfig,
+} from "axios";
+import {
+  getAssessmentUser,
+  isAssessmentSubmission,
+  isShutdownResponse,
+  reportAssessmentRetryProblem,
+  retryAfterShutdown,
+  setAssessmentUser,
+} from "./assessmentRetry";
+import {
+  failPendingAssessmentAction,
+  forgetPendingAssessmentAction,
+  readPendingAssessmentActions,
+  rememberPendingAssessmentAction,
+} from "./pendingAssessmentActions";
 
 function ensureNonProductionDevelopmentUrl(
   value: string,
@@ -135,7 +153,6 @@ function checkRateLimit(url?: string): void {
   if (until > Date.now()) throw new SecureWiseCooldownError(until);
 }
 
-
 function readCsrfCookie(): string {
   return (
     document.cookie
@@ -168,10 +185,81 @@ async function fetchCsrfToken(): Promise<string> {
 }
 
 const MUTATING_METHODS = new Set(["post", "put", "patch", "delete"]);
+const activeAssessmentRetries = new Set<string>();
+
+function retryAssessmentRequest(
+  config: AxiosRequestConfig,
+  key: string,
+  recoverable: boolean,
+) {
+  activeAssessmentRetries.add(key);
+  return retryAfterShutdown(
+    () => api.request(config),
+    config.signal,
+    recoverable,
+  )
+    .then((response) => {
+      if (recoverable) {
+        try {
+          forgetPendingAssessmentAction(key);
+        } catch {
+          reportAssessmentRetryProblem();
+        }
+      }
+      return response;
+    })
+    .catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        if (recoverable) {
+          try {
+            failPendingAssessmentAction(key);
+          } catch {
+            reportAssessmentRetryProblem();
+          }
+        }
+        reportAssessmentRetryProblem();
+      }
+      throw error;
+    })
+    .finally(() => activeAssessmentRetries.delete(key));
+}
+
+export function resumePendingAssessmentRetries() {
+  const user = getAssessmentUser();
+  if (!user) return;
+  try {
+    for (const action of readPendingAssessmentActions()) {
+      if (!action.key.startsWith(`u${user}.`)) continue;
+      if (action.state === "failed") {
+        reportAssessmentRetryProblem();
+      } else if (!activeAssessmentRetries.has(action.key)) {
+        const config = {
+          method: "post",
+          url: action.url,
+          headers: { "Idempotency-Key": action.key },
+          _shutdownRetry: true,
+        };
+        void retryAssessmentRequest(config, action.key, true).catch(
+          () => undefined,
+        );
+      }
+    }
+  } catch {
+    reportAssessmentRetryProblem();
+  }
+}
 
 api.interceptors.request.use(async (cfg) => {
   checkRateLimit(cfg.url);
   const method = (cfg.method || "get").toLowerCase();
+  if (
+    isAssessmentSubmission(method, cfg.url) &&
+    !cfg.headers["Idempotency-Key"]
+  ) {
+    const user = getAssessmentUser();
+    cfg.headers["Idempotency-Key"] =
+      `${user ? `u${user}.` : ""}${crypto.randomUUID()}`;
+  }
   if (MUTATING_METHODS.has(method)) {
     const csrf =
       cachedCsrfToken || readCsrfCookie() || (await fetchCsrfToken());
@@ -185,11 +273,42 @@ api.interceptors.response.use(
   (res) => res,
   async (err: AxiosError) => {
     const config = err.config as
-      (InternalAxiosRequestConfig & { _csrfRetry?: boolean }) | undefined;
+      | (InternalAxiosRequestConfig & {
+          _csrfRetry?: boolean;
+          _shutdownRetry?: boolean;
+        })
+      | undefined;
     const status = err.response?.status;
     if (err instanceof SecureWiseCooldownError) return Promise.reject(err);
+    if (
+      config &&
+      !config._shutdownRetry &&
+      isAssessmentSubmission(config.method, config.url) &&
+      !!getAssessmentUser() &&
+      String(config.headers["Idempotency-Key"]).startsWith(
+        `u${getAssessmentUser()}.`,
+      ) &&
+      isShutdownResponse(status, err.response?.data)
+    ) {
+      config._shutdownRetry = true;
+      const key = String(config.headers["Idempotency-Key"]);
+      let recoverable = false;
+      try {
+        recoverable = rememberPendingAssessmentAction(
+          config.url,
+          key,
+          config.data,
+        );
+      } catch {
+        reportAssessmentRetryProblem();
+      }
+      return retryAssessmentRequest(config, key, recoverable);
+    }
     if (status === 429 && isSecureWiseRequest(config?.url)) {
-      rememberRateLimit(err.response?.headers?.["retry-after"], err.response?.data);
+      rememberRateLimit(
+        err.response?.headers?.["retry-after"],
+        err.response?.data,
+      );
       return Promise.reject(err);
     }
     const method = (config?.method || "").toLowerCase();
@@ -226,6 +345,7 @@ api.interceptors.response.use(
       status === 401 ||
       (status === 403 && (isAuthenticationCheck || authenticationRequired))
     ) {
+      setAssessmentUser(null);
       // A logout call failing (even after the CSRF retry above) must never bounce the
       // user to the login screen — AuthContext's own logout() catch/finally handles
       // clearing local state and redirecting to the GuideWisey homepage instead.
@@ -395,8 +515,12 @@ export const sw = {
     list: (params?: object) =>
       api.get("/securewise/autopentest/sessions/", { params }),
     get: (id: string) => api.get(`/securewise/autopentest/sessions/${id}/`),
-    create: (data: object) =>
-      api.post("/securewise/autopentest/sessions/", data),
+    create: (data: object, key?: string) =>
+      api.post(
+        "/securewise/autopentest/sessions/",
+        data,
+        key ? { headers: { "Idempotency-Key": key } } : undefined,
+      ),
     cancel: (id: string) =>
       api.post(`/securewise/autopentest/sessions/${id}/cancel/`),
     retry: (id: string) =>

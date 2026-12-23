@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import api from "../api/client";
+import api, { resumePendingAssessmentRetries } from "../api/client";
+import { setAssessmentUser } from "../api/assessmentRetry";
 
 interface User {
   id: number;
@@ -28,12 +29,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     api
       .get("/accounts/me/")
-      .then((r) => setUser(r.data))
-      .catch(() => setUser(null))
+      .then((r) => {
+        setAssessmentUser(r.data.id);
+        setUser(r.data);
+        resumePendingAssessmentRetries();
+      })
+      .catch(() => {
+        setAssessmentUser(null);
+        setUser(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 
   const logout = async () => {
+    setAssessmentUser(null);
     try {
       // Reuse the existing GuideWisey-shared logout endpoint (same session/cookie auth
       // used by /accounts/me/) so the session is actually invalidated server-side, not

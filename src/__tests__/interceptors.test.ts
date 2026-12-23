@@ -54,6 +54,103 @@ vi.mock("axios", () => {
 
 // Import AFTER mock registration so interceptors are captured
 import "../api/client";
+import { setAssessmentUser, SHUTDOWN_MESSAGE } from "../api/assessmentRetry";
+
+describe("Assessment submission retries", () => {
+  afterEach(() => {
+    setAssessmentUser(null);
+    sessionStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("reuses the user-bound idempotency key after worker shutdown", async () => {
+    vi.useFakeTimers();
+    setAssessmentUser(42);
+    const { default: api } = await import("../api/client");
+    const request = vi
+      .spyOn(api, "request")
+      .mockResolvedValueOnce({ data: { id: "scan" } } as never);
+    const config = await captors.requestCb!({
+      method: "post",
+      url: "/securewise/scans/scan/start/",
+      headers: {},
+    });
+    const key = (config.headers as Record<string, string>)["Idempotency-Key"];
+    expect(key).toMatch(/^u42\./);
+    const pending = captors.responseErrorCb!({
+      response: { status: 503, data: { detail: SHUTDOWN_MESSAGE } },
+      config,
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(pending).resolves.toEqual({ data: { id: "scan" } });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(
+      (request.mock.calls[0][0] as { headers: Record<string, string> }).headers[
+        "Idempotency-Key"
+      ],
+    ).toBe(key);
+  });
+
+  it("does not retry unrelated service-unavailable responses", async () => {
+    setAssessmentUser(42);
+    const error = {
+      response: { status: 503, data: { detail: "Unavailable." } },
+      config: {
+        method: "post",
+        url: "/securewise/scans/1/start/",
+        headers: { "Idempotency-Key": "u42.key" },
+      },
+    };
+    await expect(captors.responseErrorCb!(error)).rejects.toBe(error);
+  });
+
+  it("restores a pending action with the same key only for its original user", async () => {
+    vi.useFakeTimers();
+    setAssessmentUser(42);
+    const { default: api, resumePendingAssessmentRetries } =
+      await import("../api/client");
+    const request = vi
+      .spyOn(api, "request")
+      .mockResolvedValue({ data: { id: "scan" } } as never);
+    const config = await captors.requestCb!({
+      method: "post",
+      url: "/securewise/scans/8be8f9b9-bf81-4876-8a24-afd8cf721d1f/start/",
+      headers: {},
+    });
+    const key = (config.headers as Record<string, string>)["Idempotency-Key"];
+    const pending = captors.responseErrorCb!({
+      response: { status: 503, data: { detail: SHUTDOWN_MESSAGE } },
+      config,
+    });
+    const aborted = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    const saved = sessionStorage.getItem(
+      "securewise:pending-assessment-actions:v1",
+    );
+    expect(saved).toContain(key);
+    setAssessmentUser(null);
+    await aborted;
+    setAssessmentUser(43);
+    resumePendingAssessmentRetries();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(request).not.toHaveBeenCalled();
+    setAssessmentUser(42);
+    resumePendingAssessmentRetries();
+    resumePendingAssessmentRetries();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(
+      (request.mock.calls[0][0] as { headers: Record<string, string> }).headers[
+        "Idempotency-Key"
+      ],
+    ).toBe(key);
+    expect(
+      sessionStorage.getItem("securewise:pending-assessment-actions:v1"),
+    ).toBeNull();
+  });
+});
 
 // ─── CSRF interceptor ────────────────────────────────────────────────────────
 describe("Request interceptor — CSRF token injection", () => {
@@ -334,7 +431,9 @@ describe("SecureWise HTTP 429 cooldown", () => {
       response: {
         status: 429,
         headers: { "retry-after": "5" },
-        data: { detail: "Request was throttled. Expected available in 120 seconds." },
+        data: {
+          detail: "Request was throttled. Expected available in 120 seconds.",
+        },
       },
     };
     vi.mocked(api.request).mockClear();
@@ -348,7 +447,9 @@ describe("SecureWise HTTP 429 cooldown", () => {
       response: { status: 429 },
     });
     vi.advanceTimersByTime(1_000);
-    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(
+      otherRequest,
+    );
   });
 
   it("persists the deadline for other tabs and does not extend it on locally blocked requests", async () => {
@@ -366,13 +467,15 @@ describe("SecureWise HTTP 429 cooldown", () => {
     expect(key).toBeTruthy();
     const deadline = window.localStorage.getItem(key!);
     vi.advanceTimersByTime(30_000);
-    const blocked = await Promise.resolve(captors.requestCb!(otherRequest)).catch(
-      (e: unknown) => e,
-    );
+    const blocked = await Promise.resolve(
+      captors.requestCb!(otherRequest),
+    ).catch((e: unknown) => e);
     await expect(captors.responseErrorCb!(blocked)).rejects.toBe(blocked);
     expect(window.localStorage.getItem(key!)).toBe(deadline);
     vi.advanceTimersByTime(30_000);
-    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(
+      otherRequest,
+    );
   });
 
   it("supports HTTP-date Retry-After and leaves the authentication flow unchanged", async () => {
@@ -390,6 +493,8 @@ describe("SecureWise HTTP 429 cooldown", () => {
     const auth = { method: "get", url: "/accounts/me/", headers: {} };
     await expect(captors.requestCb!(auth)).resolves.toEqual(auth);
     vi.advanceTimersByTime(30_000);
-    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(otherRequest);
+    await expect(captors.requestCb!(otherRequest)).resolves.toEqual(
+      otherRequest,
+    );
   });
 });
